@@ -330,11 +330,11 @@ static void BuildList(void)
 }
 
 // ---------------------------------------------------------------- state and keys
-enum { CLOSED, OPEN, CLOSING, LOADING };
+enum { CLOSED, OPEN, CLOSING };
 static int g_on, g_key = 'L', g_state = CLOSED, g_sel, g_chapter, g_column, g_inputHeld;
+static int g_chosen = -1;                 // save to start once the keys are released
 static volatile LONG g_startSlot = -1;
 static volatile DWORD g_menuTick;
-static DWORD g_loadTick;
 
 static int MenuActive(void)
 {
@@ -368,7 +368,7 @@ static void Update(HWND wnd)
         down[i] = (unsigned char)d;
         anyDown |= d;
     }
-    if (!MenuActive()) { g_state = CLOSED; HoldInput(0); return; }
+    if (!MenuActive()) { g_state = CLOSED; g_chosen = -1; HoldInput(0); return; }
 
     if (g_state == CLOSED) {
         if (!hit[K_OPEN] || *(int*)ADDR_SAVE_QUEUE) return;
@@ -381,12 +381,13 @@ static void Update(HWND wnd)
         HoldInput(1);
         return;
     }
-    if (g_state == LOADING) {  // the game leaves the menu by itself; give the menu back if it does not
-        if (GetTickCount() - g_loadTick > 6000) { Log("WARNING: Level Select: the game did not load the save"); g_state = CLOSING; }
-        return;
-    }
     if (g_state == CLOSING) {  // wait for the keys, so the game's menu does not react to them
-        if (!anyDown) { g_state = CLOSED; HoldInput(0); }
+        if (anyDown) return;
+        g_state = CLOSED;
+        HoldInput(0);
+        // From here on the game is in charge: it asks about the autosave and then loads.
+        if (g_chosen >= 0) InterlockedExchange(&g_startSlot, g_chosen);
+        g_chosen = -1;
         return;
     }
 
@@ -406,9 +407,8 @@ static void Update(HWND wnd)
         if ((hit[K_ENTER] || hit[K_RIGHT]) && p->saves) g_column = 1;
     } else if (hit[K_ENTER] && p->ch[g_chapter].slot >= 0) {
         Log("Level Select: starting \"%s - %s\" (save %d)", p->name, p->ch[g_chapter].name, p->ch[g_chapter].slot);
-        InterlockedExchange(&g_startSlot, p->ch[g_chapter].slot);
-        g_loadTick = GetTickCount();
-        g_state = LOADING;
+        g_chosen = p->ch[g_chapter].slot;
+        g_state = CLOSING;
     }
 }
 
@@ -471,7 +471,8 @@ static const char* KeyName(void)
 static void DrawScreen(int width, int height)
 {
     char s[64];
-    if (g_state == CLOSED || g_state == CLOSING) {
+    if (g_state != OPEN) {
+        if (g_chosen >= 0 || g_startSlot >= 0 || *(int*)ADDR_SAVE_QUEUE) return;  // the game shows its own question
         snprintf(s, sizeof s, "%s   LEVEL SELECT", KeyName());
         Text(1850, 1035, s, 26, GREY, 0.9f, 2);
         return;
@@ -480,7 +481,6 @@ static void DrawScreen(int width, int height)
     Image(T_LOGO, 70, 60, 560, 280, 1);
     Image(T_DIAL, 1180, 220, 720, 720, 0.85f);
     Image(T_RING, 1130, 170, 820, 820, 0.55f);
-    if (g_state == LOADING) { Text(1540, 580, "LOADING", 34, WHITE, 1, 1); return; }
 
     int first = g_sel >= MAX_PLACES ? g_sel - MAX_PLACES + 1 : 0;
     for (int i = first; i < g_places && i < first + MAX_PLACES; i++) {
@@ -504,7 +504,6 @@ static void DrawScreen(int width, int height)
         Text(1540, y, p->ch[i].name, 30, sel ? WHITE : GREY, p->ch[i].slot >= 0 ? 1 : 0.35f, 1);
     }
     if (!p->saves) Text(1540, 850, "NO SAVE FOR THIS LOCATION", 24, GREY, 0.8f, 1);
-    if (g_column) Text(110, 1035, "PLAYING A CHAPTER CAN OVERWRITE YOUR AUTOSAVE", 26, GREY, 0.9f, 0);
     Text(1850, 1035, g_column ? "ENTER   PLAY          ESC   BACK" : "ENTER   SELECT          ESC   BACK", 26, GREY, 1, 2);
 }
 

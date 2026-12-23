@@ -15,8 +15,9 @@ The mod is a runtime plugin (`.asi`). It patches the game in memory only, so **n
 It starts **your own chapter saves**, the ones the game creates as you play, so doors, puzzles and gear are right for that chapter.
 
 - Chapters you have no save for are greyed out.
+- Lara wears and carries what is stored in that save; there is no outfit or weapon choice yet.
 - You continue with the progress stored in that chapter's save, not with your latest progress.
-- Playing a chapter can overwrite your **Autosave**. Back up `Documents\Eidos\Tomb Raider - Underworld` first if it matters to you.
+- The game asks before it overwrites your **Autosave**, the same as with Load Game. Back up `Documents\Eidos\Tomb Raider - Underworld` first if it matters to you.
 
 | Key | Action |
 |-----|--------|

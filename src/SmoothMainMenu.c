@@ -21,7 +21,7 @@
 
 #include "LevelSelect.h"
 
-#define MOD_VERSION "0.3.0"
+#define MOD_VERSION "0.3.1"
 
 #define ADDR_MOVIE_UPDATE    0x4A0F70  // int __cdecl(void), returns 1
 #define ADDR_CALLSITE_UPDATE 0x4A1455  // only call, in the movie player loop
