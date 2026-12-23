@@ -20,13 +20,14 @@ The main menu is a list instead of the wheel of icons: Resume Game, Start New Ga
 
 - **Smooth main menu.** The original menu only updates when its 30 fps background video does. With this mod the menu runs at your screen's refresh rate; the video keeps its original speed.
 - **Fast start.** Rushes through the legal screens and skips the startup movies.
-- **Level Select.** Press **L** in the main menu to pick a location, a chapter and an outfit. It is drawn with the game's own font and artwork, read from your installation.
+- **Level Select.** Choose it in the main menu (or press **L**) to pick a location, a chapter and an outfit. It is drawn with the game's own font and artwork, read from your installation.
 
 ## How Level Select works
 
 It starts **your own chapter saves**, the ones the game creates as you play, so doors, puzzles and gear are right for that chapter.
 
-- Chapters you have no save for are greyed out.
+- Chapters you have no save for are greyed out. Play them once to unlock them.
+- **Deleting a chapter save locks that chapter again.** This also happens if you delete the file yourself or move to a new PC without your saves. Keep a backup of `Documents\Eidos\Tomb Raider - Underworld`; copying the files back unlocks the chapters.
 - Outfit: "As saved" or any of the game's outfits. Extra costumes appear if their files are installed. An outfit stays on through checkpoints, and later saves keep it.
 - Weapons are the ones in that save. Change them in the PDA under Weapon Selection.
 - You continue with the progress stored in that chapter's save, not with your latest progress.
@@ -39,7 +40,7 @@ It starts **your own chapter saves**, the ones the game creates as you play, so 
 | **Enter** | Select / play |
 | **Esc** | Back |
 
-Mouse and controller are not supported on this screen yet.
+The mouse works, too. Controllers are untested.
 
 ## Requirements
 
@@ -49,7 +50,7 @@ Mouse and controller are not supported on this screen yet.
 ## Installation
 
 1. Install the mod loader: download **TR8-Menu-Hook** from the TRLAU-menu-hook [Releases page](https://github.com/TheIndra55/TRLAU-menu-hook/releases). Back up the game's original `binkw32.dll`, then extract all files into the game folder and overwrite it.
-2. Copy `SmoothMainMenu.asi` and `SmoothMainMenu.ini` into the game folder (next to `tru.exe`).
+2. Download the zip from this project's [Releases page](https://github.com/samuelo269/TRU-SmoothMainMenu/releases) and copy `SmoothMainMenu.asi` and `SmoothMainMenu.ini` into the game folder (next to `tru.exe`).
 
 To uninstall, delete `SmoothMainMenu.asi` (and the `.ini` / `.log`).
 
@@ -62,6 +63,7 @@ To uninstall, delete `SmoothMainMenu.asi` (and the `.ini` / `.log`).
 | `Enabled` | 1 | Smooth main menu |
 | `FastStart` | 1 | Fast start |
 | `MaxFPS` | 240 | Upper limit for the menu frame rate (30-1000) |
+| `ListMenu` | 1 | Main menu as a list, 0 = the original wheel |
 | `LevelSelect` | 1 | Level Select screen |
 | `LevelSelectKey` | 76 | Windows virtual-key number (76 = L, 113 = F2) |
 | `Log` | 1 | Write `SmoothMainMenu.log` |

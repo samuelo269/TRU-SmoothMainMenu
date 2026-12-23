@@ -982,7 +982,8 @@ static void DrawScreen(int width, int height)
         Hot(1230, y - step / 2, 620, step, g_column == 2 ? 2 : 1, i);
     }
     if (g_column == 2) PageArrows(1540, 432 + OUTFIT_ROWS * step + 6, pick / OUTFIT_ROWS, PageCount(n, OUTFIT_ROWS), 2);
-    if (!p->saves) Text(1540, 850, "NO SAVE FOR THIS LOCATION", 24, GREY, 0.8f, 1);
+    if (g_column < 2 && p->saves < p->count)
+        Text(1540, 850, p->saves || p->count > 1 ? "PLAY A GREY CHAPTER TO UNLOCK IT" : "PLAY THIS CHAPTER TO UNLOCK IT", 24, GREY, 0.8f, 1);
     Text(1850, 1035, g_column == 2 || (g_column && g_outfits < 2) ? "ENTER   PLAY          ESC   BACK" : "ENTER   SELECT          ESC   BACK", 26, GREY, 1, 2);
     Pointer();
 }
