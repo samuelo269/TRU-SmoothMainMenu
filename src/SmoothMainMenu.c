@@ -21,7 +21,7 @@
 
 #include "LevelSelect.h"
 
-#define MOD_VERSION "0.3.1"
+#define MOD_VERSION "0.4.0"
 
 #define ADDR_MOVIE_UPDATE    0x4A0F70  // int __cdecl(void), returns 1
 #define ADDR_CALLSITE_UPDATE 0x4A1455  // only call, in the movie player loop
@@ -188,14 +188,14 @@ static int __cdecl Hook_PlayMovie(const char* name, int loop)
     return 1;  // same as a movie that finished
 }
 
-static int CallsTarget(DWORD site, DWORD target)
+int CallsTarget(DWORD site, DWORD target)
 {
     unsigned char call[5] = { 0xE8 };
     *(DWORD*)(call + 1) = target - (site + 5);
     return Matches(site, call, sizeof call);
 }
 
-static int PatchCall(DWORD site, void* hook)
+int PatchCall(DWORD site, void* hook)
 {
     DWORD old;
     if (!VirtualProtect((void*)site, 5, PAGE_EXECUTE_READWRITE, &old)) return 0;

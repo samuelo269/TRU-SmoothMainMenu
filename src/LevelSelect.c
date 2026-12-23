@@ -22,6 +22,14 @@
 #define ADDR_INPUT_DISABLED 0xA02B79  // byte, 1 = the game ignores all input
 #define ADDR_MAIN_STATE     0xE7ED60
 #define ADDR_MENU_STATE     0xFAE8DA
+// Level start: the outfit is taken from the save (or forced to the wetsuit in the first level), then this
+// call turns its object name into the id that is loaded. Changing the result there covers every case.
+#define ADDR_OBJECT_ID      0x5BF770  // int __cdecl(const char* name), 0 = unknown
+#define ADDR_OBJECT_EXISTS  0x5BF7B0  // char __cdecl(const char* name), 1 = its file exists
+#define ADDR_CALLSITE_OUTFIT 0x5DE3AA
+#define ADDR_SAVE_A         0xC59264  // save data in use
+#define ADDR_SAVE_B         0xC59268  // the copy it is restored from
+#define SAVE_OUTFIT         0x20C     // short, object id of the outfit
 #define GENERALBANK_HASH    0xB3AAAFD6
 
 static const unsigned char kLoadSlot[] = { 0x8B,0x44,0x24,0x04, 0xA3,0xC0,0xF7,0xFA,0x00, 0x33,0xC0,
@@ -329,9 +337,60 @@ static void BuildList(void)
     }
 }
 
+// ---------------------------------------------------------------- outfits
+// Object names with the names the game itself uses for them. Only those with a file are offered.
+static const struct { const char* object; const char* name; } kOutfits[] = {
+    { "lara_jungle_a", "JUNGLE SHORTS" }, { "lara_jungle_b", "JUNGLE PANTS" }, { "lara_jungle_heavy", "JUNGLE HEAVY" },
+    { "lara_wetsuit_warm", "WETSUIT" }, { "lara_wetsuit_cold", "DRYSUIT LIGHT" }, { "lara_snow_heavy", "SNOW HEAVY" },
+    { "lara_snow_light", "SNOW LIGHT" }, { "lara_casual", "CASUAL" }, { "lara_bikini", "BATHING SUIT" },
+    { "dlc_costume_a", "EXTRA COSTUME 1" }, { "dlc_costume_b", "EXTRA COSTUME 2" }, { "dlc_costume_c", "EXTRA COSTUME 3" },
+    { "dlc_costume_d", "EXTRA COSTUME 4" }, { "dlc_costume_e", "EXTRA COSTUME 5" }, { "dlc_costume_f", "EXTRA COSTUME 6" },
+    { "dlc_costume_g", "EXTRA COSTUME 7" }, { "dlc_costume_h", "EXTRA COSTUME 8" }, { "dlc_costume_i", "EXTRA COSTUME 9" },
+    { "dlc_costume_j", "EXTRA COSTUME 10" }, { "dlc_costume_k", "EXTRA COSTUME 11" }, { "dlc_costume_l", "EXTRA COSTUME 12" },
+    { "dlc_costume_m", "EXTRA COSTUME 13" }, { "dlc_costume_n", "EXTRA COSTUME 14" }, { "dlc_costume_o", "EXTRA COSTUME 15" },
+    { "dlc_costume_p", "EXTRA COSTUME 16" },
+};
+#define OUTFITS ((int)(sizeof kOutfits / sizeof *kOutfits))
+#define OUTFIT_ROWS 9
+static int g_outfitHook;
+static int g_outfit[OUTFITS + 1] = { -1 }, g_outfits = 1;  // rows of the list; -1 = as saved
+static volatile LONG g_wear = -1;                          // outfit for the next level start
+
+typedef int (__cdecl *ObjectId_t)(const char*);
+typedef char (__cdecl *ObjectExists_t)(const char*);
+
+// On the game's thread, once the menu runs and the object list is loaded.
+static void FindOutfits(void)
+{
+    g_outfits = 1;
+    if (!g_outfitHook) return;
+    for (int i = 0; i < OUTFITS; i++)
+        if (((ObjectId_t)ADDR_OBJECT_ID)(kOutfits[i].object) > 0 && ((ObjectExists_t)ADDR_OBJECT_EXISTS)(kOutfits[i].object))
+            g_outfit[g_outfits++] = i;
+    Log("Level Select: %d outfits available", g_outfits - 1);
+}
+
+static int __cdecl Hook_OutfitId(const char* name)
+{
+    int id = ((ObjectId_t)ADDR_OBJECT_ID)(name), wear = (int)InterlockedExchange(&g_wear, -1);
+    if (wear < 0) return id;
+    int chosen = ((ObjectId_t)ADDR_OBJECT_ID)(kOutfits[wear].object);
+    if (chosen <= 0 || !((ObjectExists_t)ADDR_OBJECT_EXISTS)(kOutfits[wear].object)) {
+        Log("WARNING: Level Select: outfit \"%s\" not found, using \"%s\"", kOutfits[wear].object, name);
+        return id;
+    }
+    // Same value the game stores itself, so restarting from a checkpoint keeps the outfit.
+    char *a = *(char**)ADDR_SAVE_A, *b = *(char**)ADDR_SAVE_B;
+    if (a) *(short*)(a + SAVE_OUTFIT) = (short)chosen;
+    if (b) *(short*)(b + SAVE_OUTFIT) = (short)chosen;
+    Log("Level Select: outfit \"%s\" instead of \"%s\"", kOutfits[wear].object, name);
+    return chosen;
+}
+
 // ---------------------------------------------------------------- state and keys
 enum { CLOSED, OPEN, CLOSING };
-static int g_on, g_key = 'L', g_state = CLOSED, g_sel, g_chapter, g_column, g_inputHeld;
+static int g_on, g_key = 'L', g_state = CLOSED, g_sel, g_chapter, g_row, g_column, g_inputHeld;
+static DWORD g_startTick;
 static int g_chosen = -1;                 // save to start once the keys are released
 static volatile LONG g_startSlot = -1;
 static volatile DWORD g_menuTick;
@@ -370,11 +429,18 @@ static void Update(HWND wnd)
     }
     if (!MenuActive()) { g_state = CLOSED; g_chosen = -1; HoldInput(0); return; }
 
+    // The player said no to the game's question: forget the outfit.
+    if (*(int*)ADDR_SAVE_QUEUE || g_startSlot >= 0) g_startTick = GetTickCount();
+    else if (g_wear >= 0 && g_chosen < 0 && GetTickCount() - g_startTick > 1500) {
+        InterlockedExchange(&g_wear, -1);
+        Log("Level Select: cancelled");
+    }
+
     if (g_state == CLOSED) {
         if (!hit[K_OPEN] || *(int*)ADDR_SAVE_QUEUE) return;
         BuildList();
         Log("Level Select: opened, %d chapter saves found", g_saves);
-        g_sel = 0; g_column = 0;
+        g_sel = 0; g_column = 0; g_row = 0;
         for (int i = 0; i < g_places; i++) if (g_place[i].saves) { g_sel = i; break; }
         g_chapter = FirstPlayable(&g_place[g_sel]);
         g_state = OPEN;
@@ -386,7 +452,11 @@ static void Update(HWND wnd)
         g_state = CLOSED;
         HoldInput(0);
         // From here on the game is in charge: it asks about the autosave and then loads.
-        if (g_chosen >= 0) InterlockedExchange(&g_startSlot, g_chosen);
+        if (g_chosen >= 0) {
+            g_startTick = GetTickCount();
+            InterlockedExchange(&g_wear, g_outfit[g_row]);
+            InterlockedExchange(&g_startSlot, g_chosen);
+        }
         g_chosen = -1;
         return;
     }
@@ -396,17 +466,22 @@ static void Update(HWND wnd)
     if (step && !g_column) {
         g_sel = (g_sel + step + g_places) % g_places;
         g_chapter = FirstPlayable(&g_place[g_sel]);
+    } else if (step && g_column == 2) {
+        g_row = (g_row + step + g_outfits) % g_outfits;
     } else if (step && p->saves) {
         do g_chapter = (g_chapter + step + p->count) % p->count; while (p->ch[g_chapter].slot < 0);
     }
     if (hit[K_OPEN]) g_state = CLOSING;
     else if (hit[K_ESC] || hit[K_LEFT]) {
-        if (g_column) g_column = 0;
+        if (g_column) g_column--;
         else if (hit[K_ESC]) g_state = CLOSING;
     } else if (!g_column) {
         if ((hit[K_ENTER] || hit[K_RIGHT]) && p->saves) g_column = 1;
+    } else if (g_column == 1 && g_outfits > 1) {
+        if ((hit[K_ENTER] || hit[K_RIGHT]) && p->ch[g_chapter].slot >= 0) g_column = 2;
     } else if (hit[K_ENTER] && p->ch[g_chapter].slot >= 0) {
-        Log("Level Select: starting \"%s - %s\" (save %d)", p->name, p->ch[g_chapter].name, p->ch[g_chapter].slot);
+        Log("Level Select: starting \"%s - %s\" (save %d), outfit %s", p->name, p->ch[g_chapter].name, p->ch[g_chapter].slot,
+            g_outfit[g_row] < 0 ? "as saved" : kOutfits[g_outfit[g_row]].object);
         g_chosen = p->ch[g_chapter].slot;
         g_state = CLOSING;
     }
@@ -495,16 +570,22 @@ static void DrawScreen(int width, int height)
     }
 
     const Place* p = &g_place[g_sel];
-    Text(1540, 335, p->name, 36, BLUE, 1, 1);
+    int n = g_column == 2 ? g_outfits : p->count, pick = g_column == 2 ? g_row : g_chapter, top = 0;
+    if (n > OUTFIT_ROWS && pick > OUTFIT_ROWS / 2) top = pick - OUTFIT_ROWS / 2;
+    if (top > n - OUTFIT_ROWS) top = n > OUTFIT_ROWS ? n - OUTFIT_ROWS : 0;
+    if (g_column == 2) Text(1540, 285, p->ch[g_chapter].name, 26, GREY, 1, 1);
+    Text(1540, 335, g_column == 2 ? "OUTFIT" : p->name, 36, BLUE, 1, 1);
     Image(T_LINE, 1290, 360, 500, 8, 1);
-    for (int i = 0; i < p->count; i++) {
-        float step = p->count > 5 ? 64.0f : 84.0f, y = 440 + i * step;
-        int sel = g_column && i == g_chapter;
-        if (sel) { Image(T_BAR_L, 1230, y - 28, 310, 56, 0.6f); Image(T_BAR_R, 1540, y - 28, 310, 56, 0.6f); }
-        Text(1540, y, p->ch[i].name, 30, sel ? WHITE : GREY, p->ch[i].slot >= 0 ? 1 : 0.35f, 1);
+    float step = n > 7 ? 52.0f : n > 5 ? 64.0f : 84.0f;
+    for (int i = top; i < n && i < top + OUTFIT_ROWS; i++) {
+        float y = 432 + (i - top) * step;
+        int sel = g_column && i == pick, have = g_column == 2 || p->ch[i].slot >= 0;
+        const char* name = g_column < 2 ? p->ch[i].name : g_outfit[i] < 0 ? "AS SAVED" : kOutfits[g_outfit[i]].name;
+        if (sel) { Image(T_BAR_L, 1230, y - 25, 310, 50, 0.6f); Image(T_BAR_R, 1540, y - 25, 310, 50, 0.6f); }
+        Text(1540, y, name, 30, sel ? WHITE : GREY, have ? 1 : 0.35f, 1);
     }
     if (!p->saves) Text(1540, 850, "NO SAVE FOR THIS LOCATION", 24, GREY, 0.8f, 1);
-    Text(1850, 1035, g_column ? "ENTER   PLAY          ESC   BACK" : "ENTER   SELECT          ESC   BACK", 26, GREY, 1, 2);
+    Text(1850, 1035, g_column == 2 || (g_column && g_outfits < 2) ? "ENTER   PLAY          ESC   BACK" : "ENTER   SELECT          ESC   BACK", 26, GREY, 1, 2);
 }
 
 static int MakeTextures(IDirect3DDevice9* dev)
@@ -635,6 +716,7 @@ void LevelSelect_MenuTick(void)
         IDirect3DSwapChain9* sc = NULL;
         if (!dev) return;
         hooked = 1;
+        FindOutfits();
         int ok = SwapPtr((void**)&dev->lpVtbl->Present, (void*)Hook_DevPresent, (void**)&g_devPresent);
         if (SUCCEEDED(IDirect3DDevice9_GetSwapChain(dev, 0, &sc))) {
             ok &= SwapPtr((void**)&sc->lpVtbl->Present, (void*)Hook_ScPresent, (void**)&g_scPresent);
@@ -656,6 +738,8 @@ void LevelSelect_Init(int enabled, int key)
         return;
     }
     if (key > 0 && key < 256) g_key = key;
+    if (CallsTarget(ADDR_CALLSITE_OUTFIT, ADDR_OBJECT_ID) && PatchCall(ADDR_CALLSITE_OUTFIT, (void*)Hook_OutfitId)) g_outfitHook = 1;
+    else Log("WARNING: Level Select: outfit choice disabled, code bytes differ");
     g_on = 1;
     HANDLE h = CreateThread(NULL, 0, ArtThread, NULL, 0, NULL);
     if (h) CloseHandle(h);

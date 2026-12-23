@@ -8,14 +8,15 @@ The mod is a runtime plugin (`.asi`). It patches the game in memory only, so **n
 
 - **Smooth main menu.** The original menu only updates when its 30 fps background video does. With this mod the menu runs at your screen's refresh rate; the video keeps its original speed.
 - **Fast start.** Rushes through the legal screens and skips the startup movies.
-- **Level Select.** Press **L** in the main menu to pick a location and chapter. It is drawn with the game's own font and artwork, read from your installation.
+- **Level Select.** Press **L** in the main menu to pick a location, a chapter and an outfit. It is drawn with the game's own font and artwork, read from your installation.
 
 ## How Level Select works
 
 It starts **your own chapter saves**, the ones the game creates as you play, so doors, puzzles and gear are right for that chapter.
 
 - Chapters you have no save for are greyed out.
-- Lara wears and carries what is stored in that save; there is no outfit or weapon choice yet.
+- Outfit: "As saved" or any of the game's outfits. Extra costumes appear if their files are installed. An outfit stays on through checkpoints, and later saves keep it.
+- Weapons are the ones in that save. Change them in the PDA under Weapon Selection.
 - You continue with the progress stored in that chapter's save, not with your latest progress.
 - The game asks before it overwrites your **Autosave**, the same as with Load Game. Back up `Documents\Eidos\Tomb Raider - Underworld` first if it matters to you.
 
