@@ -10,8 +10,9 @@ The main menu is a list instead of the wheel of icons: Resume Game, Start New Ga
 
 - Keyboard and mouse work. Controllers should work too, but this is untested.
 - Every entry runs the game's original function, including its questions.
-- Save Game and Extras continue on the original wheel. Esc leads back to the list.
-- Load Game shows all saves in one list. To delete a save, open Save Game and use the wheel.
+- Load Game, Save Game and Extras are lists, too. Long lists have pages: left/right, the mouse wheel or the arrows.
+- Backspace deletes the selected save, after the game's own question.
+- "New save" uses the name the game suggests. The original menu's text field for a name of your own is only on the wheel.
 - The list's entries are in English only.
 - `ListMenu=0` in `SmoothMainMenu.ini` brings the original wheel back.
 

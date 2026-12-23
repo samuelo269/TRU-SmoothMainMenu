@@ -14,6 +14,11 @@
 #include "LevelSelect.h"
 
 #define ADDR_LOAD_SLOT      0x789DE0  // int __cdecl(int slot), queues "load this save"
+// The game's own save operations. They ask before anything is overwritten or deleted.
+#define ADDR_SAVE_AS        0x789D80  // int __cdecl(const WCHAR* name)
+#define ADDR_SAVE_OVER      0x789DC0  // int __cdecl(int slot)
+#define ADDR_DELETE_SLOT    0x789E10  // int __cdecl(int slot)
+#define ADDR_NEW_NAME       0x789D30  // const WCHAR* __cdecl(void), a name that is not used yet
 #define ADDR_SAVE_COUNT     0xFAF794  // int, saves in the list (without Autosave)
 #define ADDR_SAVE_LIST      0xFB0108  // records of 0x250 bytes, WCHAR file name without extension first
 #define SAVE_RECORD         0x250
@@ -49,6 +54,7 @@
 #define ADDR_CALLSITE_MOUSE 0x5ABA0C
 #define ADDR_MOUSE_POS      0x59A890  // void __cdecl(float* x, float* y), -1..1
 #define ADDR_MOUSE_BUTTON   0x4828F0  // int __cdecl(int button), bit 1 = clicked, cleared by reading
+#define ADDR_MOUSE_WHEEL    0x482990  // int __cdecl(void), steps in this frame
 #define ADDR_POINTER        0xCDCA00  // float x, y of the game's pointer
 #define ADDR_MOUSE_USED     0xA02BBC  // byte
 #define ADDR_INPUT_DEVICE   0xA02B68  // -> device, +0x18 -> -> actions of 0x30 bytes, state bits first
@@ -181,9 +187,11 @@ static size_t Inflate(const unsigned char* in, size_t n, unsigned char* out, siz
 
 // ---------------------------------------------------------------- artwork from the player's game files
 enum { T_LOGO, T_ROW, T_LINE, T_BAR_L, T_BAR_R, T_DIAL, T_RING, T_FONT,
-       T_POINTER, T_ICONS, T_COUNT = T_ICONS + 9 };
-static const unsigned kTexId[T_COUNT] = { 0x37, 0x38, 0x68, 0x6B, 0x6C, 0x67, 0x05, 0x6D, 0x1B,
-    0x12, 0x13, 0x15, 0x16, 0x2E, 0x14, 0x17, 0x18, 0x1A };  // icons, in the order of kRows
+       T_POINTER, T_UP, T_DOWN, T_LEFT, T_RIGHT,
+       T_ICONS, T_EXTRA_ICONS = T_ICONS + 9, T_COUNT = T_EXTRA_ICONS + 5 };
+static const unsigned kTexId[T_COUNT] = { 0x37, 0x38, 0x68, 0x6B, 0x6C, 0x67, 0x05, 0x6D, 0x1B, 0x6F, 0x70, 0x71, 0x72,
+    0x12, 0x13, 0x15, 0x16, 0x2E, 0x14, 0x17, 0x18, 0x1A,  // icons, in the order of kRows
+    0x2B, 0x2C, 0x2D, 0x2E, 0x30 };                        // and of kExtras
 #define FONT_ID 0x2E
 typedef struct { unsigned char* data; unsigned size, format, w, h; IDirect3DTexture9* tex; } Tex;
 typedef struct { unsigned code; unsigned char w, pad; unsigned short u, v, unk; } Glyph;
@@ -417,10 +425,9 @@ static const struct { const char* name; int entry; } kRows[ROWS] = {  // entry =
     { "RESUME GAME", 15 }, { "START NEW GAME", 1 }, { "LOAD GAME", 3 }, { "SAVE GAME", 4 }, { "LEVEL SELECT", -1 },
     { "GAME OPTIONS", 2 }, { "AUDIO/VISUAL", 5 }, { "EXTRAS", 6 }, { "QUIT GAME", 7 } };
 static volatile DWORD g_menuTick;
-static int g_listOn, g_levelsOn, g_wheel;   // g_wheel: the original menu is shown for a moment (Save Game, Extras)
+static int g_listOn, g_levelsOn;
 static char *g_main, *g_menu;               // screen and menu widget, only while the main menu runs
-static volatile LONG g_mainFocus, g_activate = -1;
-static DWORD g_focusTick;
+static volatile LONG g_activate = -1;
 
 typedef struct Node { struct Node *next, *prev; char* data; } Node;
 
@@ -433,10 +440,17 @@ static Node* EntryNode(char* menu, int index, int* count)
     return found;
 }
 
+// Asked directly, because the menu loop stops as soon as a gallery opens.
+static int MainFocused(void)
+{
+    char* node = *(char**)ADDR_FOCUS_NODE;
+    return g_main && node && *(char**)(node + 4) == g_main;
+}
+
 // Game thread, every pass of the menu loop.
 static void TrackMain(void)
 {
-    if (GetTickCount() - g_menuTick > 300) { g_main = g_menu = NULL; g_wheel = 0; g_activate = -1; }  // came back from a game
+    if (GetTickCount() - g_menuTick > 300) { g_main = g_menu = NULL; g_activate = -1; }  // came back from a game
     char *node = *(char**)ADDR_FOCUS_NODE, *scr = node ? *(char**)(node + 4) : NULL;
     if (!g_main && scr && *(DWORD*)scr == VT_SCREEN) {
         Node* head = *(Node**)(scr + SCREEN_WIDGETS);
@@ -449,8 +463,6 @@ static void TrackMain(void)
             }
     }
     int focus = g_main && scr == g_main;
-    if (focus && !g_mainFocus) g_focusTick = GetTickCount();
-    g_mainFocus = focus;
     LONG entry = InterlockedExchange(&g_activate, -1);
     if (entry >= 0 && focus) {
         Node* e = EntryNode(g_menu, entry, NULL);
@@ -464,12 +476,12 @@ static void TrackMain(void)
 
 static void HideWheel(void)
 {
-    if (g_main && *(DWORD*)g_main == VT_SCREEN) *(unsigned char*)(*(char**)(g_main + SCREEN_HIDDEN) + 4) = !g_wheel;
+    if (g_main && *(DWORD*)g_main == VT_SCREEN) *(unsigned char*)(*(char**)(g_main + SCREEN_HIDDEN) + 4) = 1;
 }
 
 // ---------------------------------------------------------------- the game's own input while the list is open
 enum { A_UP, A_DOWN, A_LEFT, A_RIGHT, A_ENTER, A_ESC, A_CLICK, A_COUNT };
-static volatile LONG g_block, g_act[A_COUNT], g_held, g_mouseOn, g_mouseMoved;
+static volatile LONG g_block, g_act[A_COUNT], g_held, g_mouseOn, g_mouseMoved, g_scroll;
 static float g_pointerX, g_pointerY;  // -1..1
 
 static void __cdecl Hook_Actions(void)
@@ -480,9 +492,9 @@ static void __cdecl Hook_Actions(void)
     if (a) for (int i = 0; i < 6; i++) {
         DWORD bits = *(DWORD*)(a + kActions[i][0] * 0x30) | *(DWORD*)(a + kActions[i][1] * 0x30);
         held |= (bits & 4) != 0;
-        if ((bits & 0x10) && (g_block || (g_wheel && i == A_ESC))) {
+        if ((bits & 0x10) && g_block) {
             InterlockedExchange(&g_act[i], 1);
-            if (g_block) *(unsigned char*)ADDR_MOUSE_USED = 0;
+            *(unsigned char*)ADDR_MOUSE_USED = 0;
         }
     }
     g_held = held;
@@ -502,6 +514,7 @@ static int __cdecl Hook_MouseActive(void)
     }
     if (((int (__cdecl*)(int))ADDR_MOUSE_BUTTON)(0) & 2 && on) InterlockedExchange(&g_act[A_CLICK], 1);
     ((int (__cdecl*)(int))ADDR_MOUSE_BUTTON)(1);
+    InterlockedExchangeAdd(&g_scroll, ((int (__cdecl*)(void))ADDR_MOUSE_WHEEL)());
     g_mouseOn = on;
     return 0;
 }
@@ -514,9 +527,18 @@ static int InstallInput(void)
 }
 
 // ---------------------------------------------------------------- state and keys
-enum { CLOSED, OPEN, CLOSING, LOADING };   // LOADING = the list of saves
+enum { CLOSED, OPEN, CLOSING, LOADING, SAVING, EXTRAS };
 static int g_on, g_key = 'L', g_state = CLOSED, g_sel, g_chapter, g_row, g_column, g_inputHeld;
-static int g_item, g_pending = -1, g_save, g_showList;
+static int g_item, g_pending = -1, g_showList;
+static int g_pick, g_after;               // row in LOADING, SAVING, EXTRAS; screen to show again after a dialog
+static DWORD g_afterTick;
+
+static const char* const kExtras[] = { "ENVIRONMENT CONCEPTS", "CHARACTER CONCEPTS", "GEAR CONCEPTS", "STORYBOARDS", "TRAILERS & CREDITS" };
+#define EXTRAS_COUNT ((int)(sizeof kExtras / sizeof *kExtras))
+#define FIRST_EXTRA 8                     // position in the original menu, once Extras was confirmed there
+
+// Requests for the game's thread: 1 = load, 2 = new save, 3 = overwrite, 4 = delete.
+static volatile LONG g_request, g_requestSlot;
 static DWORD g_startTick;
 static int g_chosen = -1;                 // save to start once the keys are released
 static volatile LONG g_startSlot = -1;
@@ -571,7 +593,8 @@ static int MouseRow(void)
 static int RowShown(int i)
 {
     int saves = *(int*)ADDR_SAVE_COUNT;
-    return i == ROW_LEVELS ? g_levelsOn && saves > 0 : i == ROW_LOAD ? saves > 0 : 1;
+    char* data = *(char**)ADDR_SAVE_A;
+    return i == ROW_LEVELS ? g_levelsOn && saves > 0 : i == ROW_LOAD ? saves > 0 : i == ROW_SAVE ? data && data[0x10] : 1;
 }
 
 static void OpenLevels(void)
@@ -593,14 +616,12 @@ static void UpdateList(int* hit, int anyDown, int mouse, int moved)
         int row = g_pending;
         g_pending = -1;
         if (row == ROW_LEVELS) OpenLevels();
-        else if (row == ROW_LOAD) { g_save = 0; g_row = 0; g_state = LOADING; }
+        else if (row == ROW_LOAD) { g_pick = 0; g_row = 0; g_state = LOADING; }
+        else if (row == ROW_SAVE) { g_pick = 0; g_state = SAVING; }
         else {
             Log("Menu: %s", kRows[row].name);
-            if (row == ROW_SAVE || row == ROW_EXTRAS) {  // both continue on the right side of the wheel
-                g_wheel = 1;
-                g_focusTick = GetTickCount();
-            }
             InterlockedExchange(&g_activate, kRows[row].entry);
+            if (row == ROW_EXTRAS) { g_pick = 0; g_state = EXTRAS; }  // the original menu switches to its extras, too
         }
         return;
     }
@@ -611,19 +632,65 @@ static void UpdateList(int* hit, int anyDown, int mouse, int moved)
     else if (hit[K_ENTER] || (hit[K_CLICK] && mouse >= 0)) g_pending = g_item;
 }
 
-static void UpdateSaves(int* hit, int mouse, int moved)
+static int SaveCount(void)
 {
-    int n = *(int*)ADDR_SAVE_COUNT, step = hit[K_DOWN] - hit[K_UP];
-    if (n > SAVE_MAX) n = SAVE_MAX;
-    if (n <= 0) { g_state = CLOSING; return; }
-    g_save = (g_save + step + n) % n;
-    if (mouse >= 0 && (moved || hit[K_CLICK])) g_save = g_hot[mouse].index;
-    if (hit[K_ESC] || hit[K_LEFT]) g_state = CLOSING;
-    else if (hit[K_ENTER] || (hit[K_CLICK] && mouse >= 0)) {
-        Log("Menu: loading save %d", g_save);
-        g_chosen = g_save;
-        g_state = CLOSING;
+    int n = *(int*)ADDR_SAVE_COUNT;
+    return n < 0 ? 0 : n > SAVE_MAX ? SAVE_MAX : n;
+}
+
+static int PageCount(int n, int rows) { return n > rows ? (n + rows - 1) / rows : 1; }
+
+// Pages stay still while the mouse moves over them. dir = -1 or 1, keeps the line.
+static int FlipPage(int pick, int n, int rows, int dir)
+{
+    int pages = PageCount(n, rows), page = (pick / rows + dir + pages) % pages, k = page * rows + pick % rows;
+    return k < n ? k : n - 1;
+}
+
+enum { HOT_PREV = 1000, HOT_NEXT, HOT_DELETE };
+#define PAGE_ROWS 8
+
+static void UpdatePages(int* hit, int anyDown, int mouse, int moved, int del, int scroll)
+{
+    static int pending;  // 1 = confirm, 2 = delete; carried out once the keys are up
+    int saves = SaveCount(), n = g_state == EXTRAS ? EXTRAS_COUNT : saves + (g_state == SAVING), first = g_state == SAVING;
+    static DWORD emptySince;  // the game empties and refills its list after saving or deleting
+    if (n <= 0) {
+        if (!emptySince) emptySince = GetTickCount();
+        if (GetTickCount() - emptySince > 1500 || hit[K_ESC]) { emptySince = 0; g_state = CLOSING; }
+        return;
     }
+    emptySince = 0;
+    if (g_pick >= n) g_pick = n - 1;
+    if (pending) {
+        if (anyDown) return;
+        int what = pending;
+        pending = 0;
+        if (g_state == EXTRAS) {
+            Log("Menu: extras, %s", kExtras[g_pick]);
+            InterlockedExchange(&g_activate, FIRST_EXTRA + g_pick);
+        } else {
+            g_requestSlot = g_pick - first;
+            InterlockedExchange(&g_request, what == 2 ? 4 : g_state == LOADING ? 1 : g_pick ? 3 : 2);
+        }
+        g_after = g_state;
+        g_afterTick = GetTickCount();
+        g_state = CLOSED;
+        g_showList = 0;
+        HoldInput(0);
+        return;
+    }
+    int step = hit[K_DOWN] - hit[K_UP], flip = hit[K_RIGHT] - hit[K_LEFT], hot = mouse >= 0 ? g_hot[mouse].index : -1;
+    if (scroll) flip = scroll > 0 ? -1 : 1;
+    if (hit[K_CLICK] && hot == HOT_PREV) flip = -1;
+    if (hit[K_CLICK] && hot == HOT_NEXT) flip = 1;
+    if (hit[K_CLICK] && hot == HOT_DELETE) del = 1;
+    if (step) g_pick = (g_pick + step + n) % n;
+    if (flip && n > PAGE_ROWS) g_pick = FlipPage(g_pick, n, PAGE_ROWS, flip);
+    else if (hot >= 0 && hot < n && (moved || hit[K_CLICK])) g_pick = hot;
+    if (hit[K_ESC]) g_state = CLOSING;
+    else if (del && g_state != EXTRAS && g_pick >= first) pending = 2;
+    else if (hit[K_ENTER] || (hit[K_CLICK] && hot >= 0 && hot < n)) pending = 1;
 }
 
 static void Update(HWND wnd)
@@ -641,8 +708,15 @@ static void Update(HWND wnd)
         for (int i = 0; i < A_COUNT; i++) hit[i] = InterlockedExchange(&g_act[i], 0) != 0;
         anyDown = g_held || down[K_OPEN];
     }
-    if (!MenuActive()) { g_state = CLOSED; g_chosen = -1; g_pending = -1; g_showList = 0; g_hots = 0; g_block = 0; HoldInput(0); return; }
+    if (!MenuActive()) { g_state = CLOSED; g_chosen = -1; g_pending = -1; g_showList = 0;
+        if (g_after != EXTRAS || *(int*)ADDR_MAIN_STATE != 10) g_after = 0;  // galleries stop the menu loop
+        g_hots = 0; g_block = 0; HoldInput(0); return; }
     int moved = (int)InterlockedExchange(&g_mouseMoved, 0), mouse = MouseRow(), list = g_listOn && g_main;
+    int scroll = (int)InterlockedExchange(&g_scroll, 0);
+    static int delDown;
+    int del = focus && ((GetAsyncKeyState(VK_BACK) | GetAsyncKeyState(VK_DELETE)) & 0x8000) != 0, delHit = del && !delDown;
+    delDown = del;
+    anyDown |= del;
 
     // The player said no to the game's question: forget the outfit.
     if (*(int*)ADDR_SAVE_QUEUE || g_startSlot >= 0) g_startTick = GetTickCount();
@@ -652,9 +726,19 @@ static void Update(HWND wnd)
     }
 
     if (g_state == CLOSED) {
-        // In the wheel, Esc leads back to the list. Not right after a dialog that was closed with the same key.
-        if (list && g_wheel && g_mainFocus && hit[K_ESC] && !*(int*)ADDR_SAVE_QUEUE && GetTickCount() - g_focusTick > 400) g_wheel = 0;
-        g_showList = list && !g_wheel && g_mainFocus && !*(int*)ADDR_SAVE_QUEUE && g_startSlot < 0;
+        // A dialog or gallery was opened from a page: show the page again when it is closed.
+        if (g_after) {
+            int busy = !MainFocused() || *(int*)ADDR_SAVE_QUEUE || g_request || g_activate >= 0;
+            if (busy) g_afterTick = GetTickCount();
+            else if (GetTickCount() - g_afterTick > 250) {
+                g_state = g_after;
+                g_after = 0;
+                if (g_state == EXTRAS) InterlockedExchange(&g_activate, kRows[ROW_EXTRAS].entry);  // it starts over after a gallery
+                HoldInput(1);
+            }
+            return;
+        }
+        g_showList = list && MainFocused() && !*(int*)ADDR_SAVE_QUEUE && g_startSlot < 0;
         if (list) {
             HoldInput(g_showList);
             if (g_showList) UpdateList(hit, anyDown, mouse, moved);
@@ -662,7 +746,10 @@ static void Update(HWND wnd)
         } else if (hit[K_OPEN] && !*(int*)ADDR_SAVE_QUEUE) OpenLevels();
         return;
     }
-    if (g_state == LOADING) { UpdateSaves(hit, mouse, moved); return; }
+    if (g_state == LOADING || g_state == SAVING || g_state == EXTRAS) {
+        UpdatePages(hit, anyDown, mouse, moved, delHit, scroll);
+        return;
+    }
     if (g_state == CLOSING) {  // wait for the keys, so the game's menu does not react to them
         if (anyDown) return;
         g_state = CLOSED;
@@ -684,10 +771,13 @@ static void Update(HWND wnd)
         g_chapter = FirstPlayable(&g_place[g_sel]);
     } else if (step && g_column == 2) {
         g_row = (g_row + step + g_outfits) % g_outfits;
+    } else if (g_column == 2 && g_outfits > OUTFIT_ROWS && (scroll || (hit[K_CLICK] && mouse >= 0 && g_hot[mouse].index >= HOT_PREV))) {
+        g_row = FlipPage(g_row, g_outfits, OUTFIT_ROWS, scroll ? (scroll > 0 ? -1 : 1) : g_hot[mouse].index == HOT_PREV ? -1 : 1);
+        mouse = -1;
     } else if (step && p->saves) {
         do g_chapter = (g_chapter + step + p->count) % p->count; while (p->ch[g_chapter].slot < 0);
     }
-    if (mouse >= 0 && g_hot[mouse].column > g_column + 1) mouse = -1;
+    if (mouse >= 0 && (g_hot[mouse].column > g_column + 1 || g_hot[mouse].index >= HOT_PREV)) mouse = -1;
     if (mouse >= 0 && (hit[K_CLICK] || (moved && g_hot[mouse].column == g_column))) {
         int c = g_hot[mouse].column, k = g_hot[mouse].index;
         if (c == 0) {
@@ -801,28 +891,43 @@ static void DrawList(void)
     Text(1850, 1015, "ENTER   SELECT", 26, GREY, 1, 2);
 }
 
-#define SAVE_ROWS 9
-static void DrawSaves(void)
+static void PageArrows(float x, float y, int page, int pages, int column)
 {
-    int n = *(int*)ADDR_SAVE_COUNT, top = g_save - SAVE_ROWS / 2;
-    if (n > SAVE_MAX) n = SAVE_MAX;
-    if (top > n - SAVE_ROWS) top = n - SAVE_ROWS;
-    if (top < 0) top = 0;
+    char t[24];
+    if (pages < 2) return;
+    snprintf(t, sizeof t, "%d / %d", page + 1, pages);
+    Text(x, y, t, 28, WHITE, 1, 1);
+    Image(T_LEFT, x - 110, y - 32, 64, 64, 1);
+    Image(T_RIGHT, x + 46, y - 32, 64, 64, 1);
+    Hot(x - 130, y - 32, 100, 64, column, HOT_PREV);
+    Hot(x + 30, y - 32, 100, 64, column, HOT_NEXT);
+}
+
+static void DrawPages(void)
+{
+    int first = g_state == SAVING, n = g_state == EXTRAS ? EXTRAS_COUNT : SaveCount() + first;
+    int page = g_pick / PAGE_ROWS, top = page * PAGE_ROWS;
     Backdrop();
-    Text(1540, 580, "LOAD GAME", 36, BLUE, 1, 1);
-    for (int i = top; i < n && i < top + SAVE_ROWS; i++) {
-        const WCHAR* w = (const WCHAR*)(ADDR_SAVE_LIST + i * SAVE_RECORD);
-        char name[64]; int k = 0;
-        for (; k < 63 && w[k]; k++) name[k] = w[k] < 256 ? (char)toupper((unsigned char)w[k]) : '?';
-        name[k] = 0;
+    Text(1540, 580, g_state == EXTRAS ? "EXTRAS" : first ? "SAVE GAME" : "LOAD GAME", 36, BLUE, 1, 1);
+    for (int i = top; i < n && i < top + PAGE_ROWS; i++) {
+        char name[64] = "NEW SAVE";
+        if (g_state == EXTRAS) snprintf(name, sizeof name, "%s", kExtras[i]);
+        else if (i >= first) {
+            const WCHAR* w = (const WCHAR*)(ADDR_SAVE_LIST + (i - first) * SAVE_RECORD);
+            int k = 0;
+            for (; k < 63 && w[k]; k++) name[k] = w[k] < 256 ? (char)toupper((unsigned char)w[k]) : '?';
+            name[k] = 0;
+        }
         float y = 372 + (i - top) * 63.0f;
-        Row(110, y, 900, 58, name, 0, i == g_save, 1, 1);
+        Row(110, y, 900, 58, name, g_state == EXTRAS ? T_EXTRA_ICONS + i : 0, i == g_pick, 1, 1);
         Hot(110, y, 900, 63, 0, i);
     }
-    char s[32];
-    snprintf(s, sizeof s, "%d / %d", g_save + 1, n);
-    Text(1540, 640, s, 26, GREY, 1, 1);
-    Text(1850, 1035, "ENTER   LOAD          ESC   BACK", 26, GREY, 1, 2);
+    PageArrows(560, 915, page, PageCount(n, PAGE_ROWS), 0);
+    if (g_state != EXTRAS && g_pick >= first) {
+        Text(1390, 1035, "BACKSPACE   DELETE", 26, GREY, 1, 2);
+        Hot(1130, 1010, 270, 50, 0, HOT_DELETE);
+    }
+    Text(1850, 1035, g_state == EXTRAS ? "ENTER   OPEN          ESC   BACK" : first ? "ENTER   SAVE          ESC   BACK" : "ENTER   LOAD          ESC   BACK", 26, GREY, 1, 2);
 }
 
 static void Pointer(void)
@@ -836,16 +941,15 @@ static void DrawScreen(int width, int height)
 {
     char s[64];
     g_hots = 0;
-    if (g_state == LOADING) {
+    if (g_state == LOADING || g_state == SAVING || g_state == EXTRAS) {
         Quad(-1, -g_ox / g_scale, -g_oy / g_scale, width / g_scale, height / g_scale, 0, 0, 1, 1, ALPHA(0.92f));
-        DrawSaves();
+        DrawPages();
         Pointer();
         return;
     }
     if (g_state != OPEN) {
         if (g_showList && g_state == CLOSED) { DrawList(); return; }
         if (g_listOn && g_main) {
-            if (g_wheel && g_mainFocus) Text(1850, 1035, "ESC   BACK TO LIST", 26, GREY, 0.9f, 2);
             return;
         }
         if (!g_levelsOn) return;
@@ -866,8 +970,7 @@ static void DrawScreen(int width, int height)
 
     const Place* p = &g_place[g_sel];
     int n = g_column == 2 ? g_outfits : p->count, pick = g_column == 2 ? g_row : g_chapter, top = 0;
-    if (n > OUTFIT_ROWS && pick > OUTFIT_ROWS / 2) top = pick - OUTFIT_ROWS / 2;
-    if (top > n - OUTFIT_ROWS) top = n > OUTFIT_ROWS ? n - OUTFIT_ROWS : 0;
+    if (n > OUTFIT_ROWS) top = pick / OUTFIT_ROWS * OUTFIT_ROWS;
     if (g_column == 2) Text(1540, 285, p->ch[g_chapter].name, 26, GREY, 1, 1);
     Text(1540, 335, g_column == 2 ? "OUTFIT" : p->name, 36, BLUE, 1, 1);
     Image(T_LINE, 1290, 360, 500, 8, 1);
@@ -880,6 +983,7 @@ static void DrawScreen(int width, int height)
         Text(1540, y, name, 30, sel ? WHITE : GREY, have ? 1 : 0.35f, 1);
         Hot(1230, y - step / 2, 620, step, g_column == 2 ? 2 : 1, i);
     }
+    if (g_column == 2) PageArrows(1540, 432 + OUTFIT_ROWS * step + 6, pick / OUTFIT_ROWS, PageCount(n, OUTFIT_ROWS), 2);
     if (!p->saves) Text(1540, 850, "NO SAVE FOR THIS LOCATION", 24, GREY, 0.8f, 1);
     Text(1850, 1035, g_column == 2 || (g_column && g_outfits < 2) ? "ENTER   PLAY          ESC   BACK" : "ENTER   SELECT          ESC   BACK", 26, GREY, 1, 2);
     Pointer();
@@ -967,7 +1071,8 @@ static DevPresent_t g_devPresent;
 static ScPresent_t g_scPresent;
 static int g_depth;
 
-// For test tools: selected row of the list, 100 = original menu or a dialog, 200 = Level Select + column, 300 = saves.
+// For test tools: selected row of the list, 100 = original menu or a dialog, 200 = Level Select + column,
+// 300/400/500 = Load Game, Save Game, Extras + row.
 __declspec(dllexport) volatile LONG SmoothMainMenu_Status = 100;
 
 static void Frame(IDirect3DDevice9* dev)
@@ -976,7 +1081,7 @@ static void Frame(IDirect3DDevice9* dev)
     if (!mgr) return;
     Update(*(HWND*)(mgr + 0x14));
     if (MenuActive()) HideWheel();
-    SmoothMainMenu_Status = g_state == OPEN ? 200 + g_column : g_state == LOADING ? 300 : g_state == CLOSED && g_showList ? g_item : 100;
+    SmoothMainMenu_Status = g_state == OPEN ? 200 + g_column : g_state == LOADING ? 300 + g_pick : g_state == SAVING ? 400 + g_pick : g_state == EXTRAS ? 500 + g_pick : g_state == CLOSED && g_showList ? g_item : 100;
     if (MenuActive()) Render(dev);
 }
 
@@ -1029,6 +1134,14 @@ void LevelSelect_MenuTick(void)
     }
     if (g_listOn) { TrackMain(); HideWheel(); }
     g_menuTick = GetTickCount();
+    LONG what = InterlockedExchange(&g_request, 0), at = g_requestSlot;
+    if (what && !*(int*)ADDR_SAVE_QUEUE && (what == 2 || (at >= 0 && at < *(int*)ADDR_SAVE_COUNT))) {
+        static const char* const kWhat[] = { "", "load", "new save", "overwrite", "delete" };
+        Log("Menu: %s (save %ld)", kWhat[what], what == 2 ? -1 : at);
+        if (what == 1) ((int (__cdecl*)(int))ADDR_LOAD_SLOT)(at);
+        else if (what == 2) ((int (__cdecl*)(const WCHAR*))ADDR_SAVE_AS)(((const WCHAR* (__cdecl*)(void))ADDR_NEW_NAME)());
+        else ((int (__cdecl*)(int))(what == 3 ? ADDR_SAVE_OVER : ADDR_DELETE_SLOT))(at);
+    }
     LONG slot = InterlockedExchange(&g_startSlot, -1);
     if (slot >= 0 && slot < *(int*)ADDR_SAVE_COUNT && !*(int*)ADDR_SAVE_QUEUE) ((int (__cdecl*)(int))ADDR_LOAD_SLOT)(slot);
 }
