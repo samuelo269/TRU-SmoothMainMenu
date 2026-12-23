@@ -27,6 +27,7 @@ The main menu is a list instead of the wheel of icons: Resume Game, Start New Ga
 It starts **your own chapter saves**, the ones the game creates as you play, so doors, puzzles and gear are right for that chapter.
 
 - Chapters you have no save for are greyed out. Play them once to unlock them.
+- **Starting a chapter can rewrite its save.** The game may save the chapter again when it starts, including the outfit you picked. The chapter stays unlocked. Back up your saves first if you want to keep the originals.
 - **Deleting a chapter save locks that chapter again.** This also happens if you delete the file yourself or move to a new PC without your saves. Keep a backup of `Documents\Eidos\Tomb Raider - Underworld`; copying the files back unlocks the chapters.
 - Outfit: "As saved" or any of the game's outfits. Extra costumes appear if their files are installed. An outfit stays on through checkpoints, and later saves keep it.
 - Weapons are the ones in that save. Change them in the PDA under Weapon Selection.
