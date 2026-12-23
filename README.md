@@ -4,6 +4,17 @@ A **Tomb Raider: Underworld** (PC) mod that fixes the laggy main menu, shortens 
 
 The mod is a runtime plugin (`.asi`). It patches the game in memory only, so **no game files are modified**.
 
+## List menu
+
+The main menu is a list instead of the wheel of icons: Resume Game, Start New Game, Load Game, Save Game, Level Select, Game Options, Audio/Visual, Extras, Quit Game. It uses the game's own artwork, read from your installation.
+
+- Keyboard and mouse work. Controllers should work too, but this is untested.
+- Every entry runs the game's original function, including its questions.
+- Save Game and Extras continue on the original wheel. Esc leads back to the list.
+- Load Game shows all saves in one list. To delete a save, open Save Game and use the wheel.
+- The list's entries are in English only.
+- `ListMenu=0` in `SmoothMainMenu.ini` brings the original wheel back.
+
 ## Features
 
 - **Smooth main menu.** The original menu only updates when its 30 fps background video does. With this mod the menu runs at your screen's refresh rate; the video keeps its original speed.

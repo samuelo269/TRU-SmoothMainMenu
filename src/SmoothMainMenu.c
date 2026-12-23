@@ -21,7 +21,7 @@
 
 #include "LevelSelect.h"
 
-#define MOD_VERSION "0.4.0"
+#define MOD_VERSION "0.9.0"
 
 #define ADDR_MOVIE_UPDATE    0x4A0F70  // int __cdecl(void), returns 1
 #define ADDR_CALLSITE_UPDATE 0x4A1455  // only call, in the movie player loop
@@ -58,7 +58,7 @@ static const unsigned char kUpdatePrologue[] = {
     0x83,0xEC,0x2C, 0xE8,0xD8,0x75,0xFD,0xFF, 0x84,0xC0, 0x0F,0x85,0x6D,0x01,0x00,0x00,
     0xA1,0xBC,0x39,0xA0,0x00, 0x56, 0x8B,0x35,0xFC,0xE3,0x83,0x00 };
 
-static int g_enabled, g_fastStart, g_maxFps, g_log, g_levelSelect, g_levelSelectKey;
+static int g_enabled, g_fastStart, g_maxFps, g_log, g_levelSelect, g_listMenu, g_levelSelectKey;
 static volatile int g_startup = 1;  // until the main menu background first plays
 static DWORD g_loadTime;
 static char g_iniPath[MAX_PATH], g_logPath[MAX_PATH];
@@ -232,7 +232,6 @@ static DWORD WINAPI PatchThread(LPVOID unused)
         return 0;
     }
     if (g_fastStart) InstallFastStart();
-    LevelSelect_Init(g_levelSelect, g_levelSelectKey);
     // Time step first, so the faster loop never runs with the unscaled step.
     if ((g_enabled && !PatchCall(ADDR_CALLSITE_ENGINE, (void*)Hook_EngineUpdate)) ||
         !PatchCall(ADDR_CALLSITE_UPDATE, (void*)Hook_MovieUpdate)) {
@@ -240,6 +239,7 @@ static DWORD WINAPI PatchThread(LPVOID unused)
         return 0;
     }
     Log("Hooked the main menu video update");
+    LevelSelect_Init(g_levelSelect, g_levelSelectKey, g_listMenu);
     return 0;
 }
 
@@ -260,6 +260,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
         g_fastStart = GetPrivateProfileIntA("SmoothMainMenu", "FastStart", 1, g_iniPath);
         g_maxFps  = GetPrivateProfileIntA("SmoothMainMenu", "MaxFPS", 240, g_iniPath);
         g_levelSelect    = GetPrivateProfileIntA("SmoothMainMenu", "LevelSelect", 1, g_iniPath);
+        g_listMenu       = GetPrivateProfileIntA("SmoothMainMenu", "ListMenu", 1, g_iniPath);
         g_levelSelectKey = GetPrivateProfileIntA("SmoothMainMenu", "LevelSelectKey", 'L', g_iniPath);
         g_log     = GetPrivateProfileIntA("SmoothMainMenu", "Log", 1, g_iniPath);
         if (g_maxFps < 30 || g_maxFps > 1000) g_maxFps = 240;
