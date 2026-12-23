@@ -880,8 +880,6 @@ static void DrawList(void)
 {
     int n = 0;
     Image(T_LOGO, 70, 90, 560, 280, 1);
-    Image(T_DIAL, 1180, 220, 720, 720, 0.85f);
-    Image(T_RING, 1130, 170, 820, 820, 0.55f);
     for (int i = 0; i < ROWS; i++) {
         if (!RowShown(i)) continue;
         float y = 372 + n++ * 63.0f;
