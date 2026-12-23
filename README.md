@@ -1,0 +1,65 @@
+# TRU-SmoothMainMenu
+
+A **Tomb Raider: Underworld** (PC) mod that fixes the laggy main menu, shortens the startup and adds a **Level Select** screen in the style of the original game.
+
+The mod is a runtime plugin (`.asi`). It patches the game in memory only, so **no game files are modified**.
+
+## Features
+
+- **Smooth main menu.** The original menu only updates when its 30 fps background video does. With this mod the menu runs at your screen's refresh rate; the video keeps its original speed.
+- **Fast start.** Rushes through the legal screens and skips the startup movies.
+- **Level Select.** Press **L** in the main menu to pick a location and chapter. It is drawn with the game's own font and artwork, read from your installation.
+
+## How Level Select works
+
+It starts **your own chapter saves**, the ones the game creates as you play, so doors, puzzles and gear are right for that chapter.
+
+- Chapters you have no save for are greyed out.
+- You continue with the progress stored in that chapter's save, not with your latest progress.
+- Playing a chapter can overwrite your **Autosave**. Back up `Documents\Eidos\Tomb Raider - Underworld` first if it matters to you.
+
+| Key | Action |
+|-----|--------|
+| **L** | Open / close Level Select (main menu only) |
+| **Arrow keys** | Move |
+| **Enter** | Select / play |
+| **Esc** | Back |
+
+Mouse and controller are not supported on this screen yet.
+
+## Requirements
+
+- Tomb Raider: Underworld, **Steam PC version 1.1** (`tru.exe`). Other versions are detected and left unpatched.
+- An ASI loader. The recommended one is [TRLAU-menu-hook](https://github.com/TheIndra55/TRLAU-menu-hook), which ships a `binkw32.dll` proxy that loads `.asi` files.
+
+## Installation
+
+1. Install the mod loader: download **TR8-Menu-Hook** from the TRLAU-menu-hook [Releases page](https://github.com/TheIndra55/TRLAU-menu-hook/releases). Back up the game's original `binkw32.dll`, then extract all files into the game folder and overwrite it.
+2. Copy `SmoothMainMenu.asi` and `SmoothMainMenu.ini` into the game folder (next to `tru.exe`).
+
+To uninstall, delete `SmoothMainMenu.asi` (and the `.ini` / `.log`).
+
+## Configuration
+
+`SmoothMainMenu.ini`:
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `Enabled` | 1 | Smooth main menu |
+| `FastStart` | 1 | Fast start |
+| `MaxFPS` | 240 | Upper limit for the menu frame rate (30-1000) |
+| `LevelSelect` | 1 | Level Select screen |
+| `LevelSelectKey` | 76 | Windows virtual-key number (76 = L, 113 = F2) |
+| `Log` | 1 | Write `SmoothMainMenu.log` |
+
+## Building from source
+
+Needs [Zig](https://ziglang.org/) 0.13:
+
+```powershell
+.\build.ps1 -Zig path\to\zig.exe
+```
+
+## License
+
+[MIT](LICENSE). Tomb Raider is a trademark of its respective owner. This is an unofficial fan project and contains no game content.

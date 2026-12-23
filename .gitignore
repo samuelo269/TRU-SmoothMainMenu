@@ -1,0 +1,9 @@
+build/
+release/
+# previews made from the game's own artwork, not for distribution
+design/
+*.asi
+*.lib
+*.pdb
+*.obj
+*.log
